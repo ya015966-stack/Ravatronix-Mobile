@@ -6,7 +6,7 @@ import org.junit.Test
 
 class GatewayUrlBuilderTest {
     @Test
-    fun convertsHttpsBaseToWssViewerUrlAndEncodesDeviceUid() {
+    fun buildsHttpsUrlForWebSocketUpgrade() {
         val url = GatewayUrlBuilder.viewerUrl(
             "https://gateway.example/",
             "RAVA-DEVICE-1"
