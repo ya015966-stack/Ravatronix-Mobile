@@ -47,10 +47,12 @@ import com.ravatronix.mobile.auth.AuthSession
 import com.ravatronix.mobile.auth.SessionStore
 import com.ravatronix.mobile.auth.SupabaseAuthClient
 import com.ravatronix.mobile.camera.CameraGatewayClient
+import com.ravatronix.mobile.recording.LocalMp4Recorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.WebSocket
+import java.util.concurrent.atomic.AtomicReference
 
 private val RavaBurgundy = Color(0xFF8F2946)
 private val RavaBackground = Color(0xFF101014)
@@ -74,6 +76,8 @@ private fun RavatronixApp() {
     var connected by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var frameBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    var isRecording by remember { mutableStateOf(false) }
+    val recorderRef = remember { AtomicReference<LocalMp4Recorder?>(null) }
     val sessionStore = remember { SessionStore() }
     val scope = rememberCoroutineScope()
     val activity = LocalContext.current as ComponentActivity
@@ -81,6 +85,7 @@ private fun RavatronixApp() {
     DisposableEffect(Unit) {
         onDispose {
             socket?.close(1000, "صفحه بسته شد")
+            runCatching { recorderRef.getAndSet(null)?.close() }
             sessionStore.clear()
         }
     }
@@ -161,6 +166,8 @@ private fun RavatronixApp() {
                                     connected = false
                                     connecting = false
                                     frameBitmap = null
+                                    recorderRef.getAndSet(null)?.let { active -> scope.launch(Dispatchers.IO) { runCatching { active.stop() } } }
+                                    isRecording = false
                                     message = "اتصال دوربین قطع شد."
                                 },
                                 modifier = Modifier.fillMaxWidth(),
@@ -250,13 +257,28 @@ private fun RavatronixApp() {
 
                                                 override fun onJpegFrame(frame: ByteArray) {
                                                     val bitmap = BitmapFactory.decodeByteArray(frame, 0, frame.size)
-                                                    if (bitmap != null) activity.runOnUiThread {
-                                                        frameBitmap = bitmap
+                                                    if (bitmap != null) {
+                                                        val activeRecorder = recorderRef.get()
+                                                        if (activeRecorder != null) {
+                                                            runCatching { activeRecorder.writeFrame(bitmap, System.nanoTime()) }
+                                                                .onFailure { error ->
+                                                                    if (recorderRef.compareAndSet(activeRecorder, null)) {
+                                                                        scope.launch(Dispatchers.IO) { runCatching { activeRecorder.stop() } }
+                                                                        activity.runOnUiThread {
+                                                                            isRecording = false
+                                                                            message = "ضبط متوقف شد: ${error.message ?: "خطای رمزگذاری"}"
+                                                                        }
+                                                                    }
+                                                                }
+                                                        }
+                                                        activity.runOnUiThread { frameBitmap = bitmap }
                                                     }
                                                 }
 
                                                 override fun onClosed() {
+                                                    recorderRef.getAndSet(null)?.let { active -> scope.launch(Dispatchers.IO) { runCatching { active.stop() } } }
                                                     activity.runOnUiThread {
+                                                        isRecording = false
                                                         connected = false
                                                         connecting = false
                                                         message = "ارتباط دوربین بسته شد."
@@ -264,7 +286,9 @@ private fun RavatronixApp() {
                                                 }
 
                                                 override fun onFailure(messageText: String) {
+                                                    recorderRef.getAndSet(null)?.let { active -> scope.launch(Dispatchers.IO) { runCatching { active.stop() } } }
                                                     activity.runOnUiThread {
+                                                        isRecording = false
                                                         connected = false
                                                         connecting = false
                                                         message = messageText
@@ -278,12 +302,72 @@ private fun RavatronixApp() {
                                 enabled = session != null && deviceUid.isNotBlank() && !connecting && !connected
                             ) { Text("اتصال به دوربین") }
 
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        val currentFrame = frameBitmap
+                                        if (currentFrame == null) {
+                                            message = "ابتدا منتظر دریافت تصویر دوربین بمانید."
+                                        } else {
+                                            scope.launch {
+                                                message = "در حال آماده‌سازی ضبط..."
+                                                runCatching {
+                                                    withContext(Dispatchers.IO) {
+                                                        LocalMp4Recorder(
+                                                            activity,
+                                                            currentFrame.width,
+                                                            currentFrame.height
+                                                        ).start()
+                                                    }
+                                                }.onSuccess { recorder ->
+                                                    recorderRef.set(recorder)
+                                                    isRecording = true
+                                                    message = "ضبط ویدئو روی حافظه گوشی آغاز شد."
+                                                }.onFailure { error ->
+                                                    message = error.message ?: "شروع ضبط ممکن نشد."
+                                                }
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    enabled = connected && !isRecording && frameBitmap != null
+                                ) { Text("شروع ضبط") }
+
+                                Button(
+                                    onClick = {
+                                        val active = recorderRef.getAndSet(null)
+                                        scope.launch {
+                                            val savedUri = withContext(Dispatchers.IO) {
+                                                runCatching { active?.stop() }.getOrNull()
+                                            }
+                                            isRecording = false
+                                            message = if (savedUri != null) {
+                                                "ویدئو در حافظه گوشی ذخیره شد."
+                                            } else {
+                                                "ضبط متوقف شد."
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                    enabled = isRecording
+                                ) { Text("پایان ضبط") }
+                            }
+
+                            if (isRecording) {
+                                Text("● در حال ضبط و ذخیره محلی", color = Color(0xFF48C78E))
+                            }
+
                             if (session != null) {
                                 Button(
                                     onClick = {
                                         socket?.close(1000, "خروج از حساب")
                                         socket = null
                                         connected = false
+                                        recorderRef.getAndSet(null)?.let { active -> scope.launch(Dispatchers.IO) { runCatching { active.stop() } } }
+                                        isRecording = false
                                         sessionStore.clear()
                                         session = null
                                         frameBitmap = null
