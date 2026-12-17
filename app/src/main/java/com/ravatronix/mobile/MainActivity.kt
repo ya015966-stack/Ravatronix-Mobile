@@ -1,15 +1,17 @@
 package com.ravatronix.mobile
 
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.lifecycle.lifecycleScope
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,65 +24,64 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
+import com.ravatronix.mobile.auth.AuthSession
 import com.ravatronix.mobile.auth.SessionStore
 import com.ravatronix.mobile.auth.SupabaseAuthClient
+import com.ravatronix.mobile.camera.CameraGatewayClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.WebSocket
+import java.io.IOException
 
 private val RavaBurgundy = Color(0xFF8F2946)
 private val RavaBackground = Color(0xFF101014)
 private val RavaSurface = Color(0xFF1B1A20)
 
 class MainActivity : ComponentActivity() {
-    private val sessionStore = SessionStore()
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent {
-            RavatronixApp { email, password, onResult ->
-                lifecycleScope.launch {
-                    try {
-                        val session = withContext(Dispatchers.IO) {
-                            SupabaseAuthClient(
-                                projectUrl = BuildConfig.SUPABASE_URL,
-                                anonKey = BuildConfig.SUPABASE_ANON_KEY
-                            ).signIn(email, password)
-                        }
-                        sessionStore.save(session)
-                        onResult("ورود موفق بود. نشست تا زمان اعتبار در حافظه برنامه نگهداری می‌شود.")
-                    } catch (error: Exception) {
-                        onResult(error.message ?: "ورود انجام نشد؛ دوباره تلاش کنید.")
-                    }
-                }
-            }
-        }
+        setContent { RavatronixApp() }
     }
 }
 
 @Composable
-private fun RavatronixApp(
-    onSignIn: (String, String, (String) -> Unit) -> Unit
-) {
+private fun RavatronixApp() {
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var deviceUid by rememberSaveable { mutableStateOf("") }
-    var isSigningIn by rememberSaveable { mutableStateOf(false) }
-    var message by rememberSaveable {
-        mutableStateOf("برای شروع، با حساب خود وارد شوید.")
+    var message by rememberSaveable { mutableStateOf("برای شروع وارد حساب خود شوید.") }
+    var session by remember { mutableStateOf<AuthSession?>(null) }
+    var socket by remember { mutableStateOf<WebSocket?>(null) }
+    var connected by remember { mutableStateOf(false) }
+    var connecting by remember { mutableStateOf(false) }
+    var frameBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
+    val sessionStore = remember { SessionStore() }
+    val scope = rememberCoroutineScope()
+
+    DisposableEffect(Unit) {
+        onDispose {
+            socket?.close(1000, "صفحه بسته شد")
+            sessionStore.clear()
+        }
     }
 
     MaterialTheme(
@@ -90,18 +91,11 @@ private fun RavatronixApp(
             surface = RavaSurface
         )
     ) {
-        CompositionLocalProvider(
-            LocalLayoutDirection provides LayoutDirection.Rtl
-        ) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = RavaBackground
-            ) {
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            Surface(modifier = Modifier.fillMaxSize(), color = RavaBackground) {
                 Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    modifier = Modifier.fillMaxSize().padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
@@ -110,11 +104,7 @@ private fun RavatronixApp(
                             fontWeight = FontWeight.Bold,
                             color = Color.White
                         )
-                        Text(
-                            text = "نمای زنده دوربین ربات",
-                            color = Color.LightGray,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                        Text("نمای زنده دوربین ربات", color = Color.LightGray)
                     }
 
                     Card(
@@ -123,26 +113,58 @@ private fun RavatronixApp(
                         colors = CardDefaults.cardColors(containerColor = RavaSurface)
                     ) {
                         Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("وضعیت اتصال", fontWeight = FontWeight.SemiBold)
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Surface(
                                     modifier = Modifier.size(9.dp),
                                     shape = RoundedCornerShape(50),
-                                    color = Color(0xFFE0A84B)
+                                    color = if (connected) Color(0xFF48C78E) else Color(0xFFE0A84B)
                                 ) {}
-                                Text("هنوز به دوربین وصل نشده", color = Color.LightGray)
+                                Text(
+                                    text = when {
+                                        connected -> " متصل به دوربین"
+                                        connecting -> " در حال اتصال..."
+                                        else -> " قطع است"
+                                    },
+                                    color = Color.LightGray
+                                )
                             }
-                            Text(
-                                text = "پس از ورود، اتصال امن به دوربین فعال می‌شود.",
-                                color = Color.Gray,
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                            if (frameBitmap != null) {
+                                Image(
+                                    bitmap = frameBitmap!!.asImageBitmap(),
+                                    contentDescription = "تصویر زنده دوربین راواترونیکس",
+                                    modifier = Modifier.fillMaxWidth().height(220.dp),
+                                    contentScale = ContentScale.Fit
+                                )
+                            } else {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth().height(180.dp),
+                                    color = Color(0xFF09090C),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.Center
+                                    ) {
+                                        Text("تصویر دوربین هنوز دریافت نشده است", color = Color.Gray)
+                                    }
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    socket?.close(1000, "درخواست قطع اتصال")
+                                    socket = null
+                                    connected = false
+                                    connecting = false
+                                    frameBitmap = null
+                                    message = "اتصال دوربین قطع شد."
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = socket != null
+                            ) { Text("قطع اتصال دوربین") }
                         }
                     }
 
@@ -161,8 +183,7 @@ private fun RavatronixApp(
                                 onValueChange = { email = it },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("ایمیل") },
-                                singleLine = true,
-                                enabled = !isSigningIn
+                                singleLine = true
                             )
                             OutlinedTextField(
                                 value = password,
@@ -170,44 +191,113 @@ private fun RavatronixApp(
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("رمز عبور") },
                                 visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true,
-                                enabled = !isSigningIn
+                                singleLine = true
                             )
+                            Button(
+                                onClick = {
+                                    scope.launch {
+                                        message = "در حال ورود امن..."
+                                        val result = runCatching {
+                                            withContext(Dispatchers.IO) {
+                                                SupabaseAuthClient(
+                                                    BuildConfig.SUPABASE_URL,
+                                                    BuildConfig.SUPABASE_ANON_KEY
+                                                ).signIn(email.trim(), password)
+                                            }
+                                        }
+                                        result.onSuccess {
+                                            sessionStore.save(it)
+                                            session = it
+                                            password = ""
+                                            message = "ورود موفق بود. شناسه دستگاه را وارد کنید."
+                                        }.onFailure {
+                                            message = it.message ?: "ورود ناموفق بود."
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                                enabled = email.isNotBlank() && password.isNotBlank() && session == null
+                            ) { Text("ورود امن") }
+
                             OutlinedTextField(
                                 value = deviceUid,
                                 onValueChange = { deviceUid = it },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("شناسه دستگاه") },
-                                singleLine = true,
-                                enabled = !isSigningIn
+                                singleLine = true
                             )
                             Button(
                                 onClick = {
-                                    isSigningIn = true
-                                    message = "در حال بررسی اطلاعات ورود..."
-                                    onSignIn(email.trim(), password) { result ->
-                                        message = result
-                                        isSigningIn = false
+                                    val activeSession = session
+                                    if (activeSession == null) {
+                                        message = "ابتدا وارد حساب شوید."
+                                    } else {
+                                        connecting = true
+                                        message = "در حال برقراری ارتباط امن..."
+                                        val gateway = CameraGatewayClient(BuildConfig.GATEWAY_BASE_URL)
+                                        socket = gateway.connect(
+                                            deviceUid.trim(),
+                                            activeSession.accessToken,
+                                            object : CameraGatewayClient.Listener {
+                                                override fun onConnected() {
+                                                    runOnUiThread {
+                                                        connected = true
+                                                        connecting = false
+                                                        message = "ارتباط برقرار شد؛ منتظر تصویر هستیم."
+                                                    }
+                                                }
+
+                                                override fun onJpegFrame(frame: ByteArray) {
+                                                    val bitmap = BitmapFactory.decodeByteArray(frame, 0, frame.size)
+                                                    if (bitmap != null) runOnUiThread {
+                                                        frameBitmap = bitmap
+                                                    }
+                                                }
+
+                                                override fun onClosed() {
+                                                    runOnUiThread {
+                                                        connected = false
+                                                        connecting = false
+                                                        message = "ارتباط دوربین بسته شد."
+                                                    }
+                                                }
+
+                                                override fun onFailure(messageText: String) {
+                                                    runOnUiThread {
+                                                        connected = false
+                                                        connecting = false
+                                                        message = messageText
+                                                    }
+                                                }
+                                            }
+                                        )
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                enabled = email.isNotBlank() &&
-                                    password.isNotBlank() &&
-                                    !isSigningIn
-                            ) {
-                                Text(if (isSigningIn) "در حال ورود..." else "ورود امن")
+                                enabled = session != null && deviceUid.isNotBlank() && !connecting && !connected
+                            ) { Text("اتصال به دوربین") }
+
+                            if (session != null) {
+                                Button(
+                                    onClick = {
+                                        socket?.close(1000, "خروج از حساب")
+                                        socket = null
+                                        connected = false
+                                        sessionStore.clear()
+                                        session = null
+                                        frameBitmap = null
+                                        message = "از حساب خارج شدید."
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("خروج از حساب") }
                             }
-                            Text(
-                                text = message,
-                                color = Color.LightGray,
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                            Text(message, color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
                         }
                     }
 
                     Spacer(modifier = Modifier.weight(1f))
                     Text(
-                        text = "ضبط ویدئو فقط روی همین گوشی ذخیره می‌شود.",
+                        text = "ضبط ویدئو فقط روی همین گوشی ذخیره خواهد شد.",
                         modifier = Modifier.fillMaxWidth(),
                         color = Color.Gray,
                         style = MaterialTheme.typography.labelSmall
