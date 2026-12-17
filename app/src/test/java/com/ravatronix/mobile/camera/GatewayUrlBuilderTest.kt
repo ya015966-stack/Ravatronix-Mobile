@@ -12,7 +12,7 @@ class GatewayUrlBuilderTest {
             "RAVA/device 1"
         )
         assertEquals(
-            "wss://gateway.example/v1/camera/watch/RAVA%2Fdevice%201",
+            "https://gateway.example/v1/camera/watch/RAVA%2Fdevice%201",
             url.toString()
         )
     }
