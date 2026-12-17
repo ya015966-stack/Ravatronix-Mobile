@@ -256,7 +256,7 @@ private fun RavatronixApp() {
                                                 }
 
                                                 override fun onClosed() {
-                                                    runOnUiThread {
+                                                    activity.runOnUiThread {
                                                         connected = false
                                                         connecting = false
                                                         message = "ارتباط دوربین بسته شد."
@@ -264,7 +264,7 @@ private fun RavatronixApp() {
                                                 }
 
                                                 override fun onFailure(messageText: String) {
-                                                    runOnUiThread {
+                                                    activity.runOnUiThread {
                                                         connected = false
                                                         connecting = false
                                                         message = messageText
