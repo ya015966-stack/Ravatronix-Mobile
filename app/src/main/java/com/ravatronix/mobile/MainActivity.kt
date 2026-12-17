@@ -51,7 +51,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.WebSocket
-import java.io.IOException
 
 private val RavaBurgundy = Color(0xFF8F2946)
 private val RavaBackground = Color(0xFF101014)
@@ -251,7 +250,7 @@ private fun RavatronixApp() {
 
                                                 override fun onJpegFrame(frame: ByteArray) {
                                                     val bitmap = BitmapFactory.decodeByteArray(frame, 0, frame.size)
-                                                    if (bitmap != null) runOnUiThread {
+                                                    if (bitmap != null) activity.runOnUiThread {
                                                         frameBitmap = bitmap
                                                     }
                                                 }
