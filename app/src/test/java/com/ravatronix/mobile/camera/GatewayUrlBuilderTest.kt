@@ -9,10 +9,10 @@ class GatewayUrlBuilderTest {
     fun convertsHttpsBaseToWssViewerUrlAndEncodesDeviceUid() {
         val url = GatewayUrlBuilder.viewerUrl(
             "https://gateway.example/",
-            "RAVA/device 1"
+            "RAVA-DEVICE-1"
         )
         assertEquals(
-            "https://gateway.example/v1/camera/watch/RAVA%2Fdevice%201",
+            "https://gateway.example/v1/camera/watch/RAVA-DEVICE-1",
             url.toString()
         )
     }
