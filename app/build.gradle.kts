@@ -4,8 +4,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val supabaseUrl = providers.gradleProperty("SUPABASE_URL").orElse("").get()
-val supabaseAnonKey = providers.gradleProperty("SUPABASE_ANON_KEY").orElse("").get()
+// Reuse the established Ravatronix Supabase project configuration.
+// SUPABASE_PUBLISHABLE_KEY is designed for client-side use; it is not a service-role secret.
+val supabaseUrl = providers.gradleProperty("SUPABASE_URL")
+    .orElse("https://doppyluegjztlvitrlyq.supabase.co").get()
+val supabaseAnonKey = providers.gradleProperty("SUPABASE_PUBLISHABLE_KEY")
+    .orElse("sb_publishable_YWMqPisnU_FXUnxKLFrHyg_VKjV0OJE").get()
 
 android {
     namespace = "com.ravatronix.mobile"
