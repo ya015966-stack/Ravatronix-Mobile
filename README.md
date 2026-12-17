@@ -1,34 +1,47 @@
 # Ravatronix Mobile
 
-Native Android companion app for the Ravatronix robot.
+Native Android companion app for secure live viewing of the Ravatronix OV3666 camera.
 
-## Goal
+## Current implementation status
 
-A simple Persian-language Android app for securely viewing the robot's OV3660 camera and manually recording video to the phone.
+- Native Kotlin Android project with Persian right-to-left Compose shell.
+- Supabase email/password sign-in client and refresh-token request support.
+- Session tokens are held in memory only in this MVP; process restart requires signing in again.
+- TLS-only camera viewer client using an authenticated WebSocket upgrade and binary JPEG validation.
+- I420 pixel conversion and a local H.264/MP4 recording pipeline using Android MediaCodec, MediaMuxer and MediaStore.
+- GitHub Actions workflow runs JVM unit tests and assembles a debug APK.
 
-## Planned features
+The current screen is still a UI foundation. The auth and camera services exist as separate components and are not yet wired into the screen. Physical-device testing of Supabase, Gateway access, camera rendering, codec compatibility and local file playback remains required.
 
-- Secure viewer connection over TLS WebSocket (WSS).
-- Supabase-authenticated viewer access, with device ownership enforced by the Gateway.
-- Live display of JPEG frames relayed by the Ravatronix Camera Gateway.
-- Manual start/stop recording, with recordings saved locally on the Android device.
-- Clear connection, camera, and recording status in a lightweight Persian UI.
+## Build configuration
 
-## Important media design note
+The project intentionally contains no Supabase project credentials.
 
-The Gateway currently relays individual JPEG frames, not an H.264 video stream. The Android app must therefore encode received frames locally (for example, with Android MediaCodec) before muxing them into an MP4 file. The app must not label a sequence of JPEG frames as an MP4 recording.
+For a local Gradle build, supply these properties through an untracked local Gradle properties file or secure CI secrets:
 
-## Security
+- `SUPABASE_URL`: HTTPS URL of the Supabase project.
+- `SUPABASE_ANON_KEY`: project publishable/anon key.
 
-- Use WSS only; never disable TLS certificate validation.
-- Obtain viewer authentication through the approved Supabase sign-in flow.
-- Never commit Supabase tokens, device keys, or other credentials.
-- Do not store camera video on the server. Recording is phone-local only.
+Do not put user JWTs, refresh tokens, device keys or passwords in source control or build logs.
 
-## Project boundaries
+## Gateway contract
 
-This repository contains the Android client only. It must not make unapproved changes to the Ravatronix firmware or Gateway backend.
+The app opens the existing viewer endpoint:
 
-## Status
+`wss://ravatronix-camera-gateway-production.up.railway.app/v1/camera/watch/{device_uid}`
 
-Project foundation. Live camera integration and on-device MP4 encoding have not yet been implemented or hardware-tested.
+It sends the Supabase access token in the HTTP `Authorization: Bearer` header. The Gateway remains responsible for validating the JWT and checking that the signed-in user owns the device. Binary messages must be JPEG frames within the Gateway's documented size limit.
+
+OkHttp is given the equivalent HTTPS URL for its WebSocket upgrade; the library performs the TLS WebSocket handshake. No insecure cleartext fallback is enabled.
+
+## Recording behavior
+
+The Gateway relays JPEG images, not H.264 video. The app must decode each JPEG, convert pixels to YUV420, encode H.264 locally and mux the encoded stream into an MP4 file. Recording is initiated explicitly by the user and written to the phone's Movies/Ravatronix collection on Android 10+, or the app-specific Movies directory on older Android versions. The app does not upload recorded video.
+
+## Validation still required
+
+1. Configure Supabase project properties and test a real account sign-in.
+2. Connect to a reachable Gateway with a user who owns the selected device.
+3. Confirm preview rendering and handling of a second viewer / occupied device.
+4. Record a short clip on the target phone, stop it, and play the resulting MP4.
+5. Test interruption, reconnect, codec errors, app backgrounding and cleanup on Android 15.
