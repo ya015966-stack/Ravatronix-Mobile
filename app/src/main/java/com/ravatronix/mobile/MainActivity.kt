@@ -3,13 +3,13 @@ package com.ravatronix.mobile
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -35,25 +35,52 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalLayoutDirection
+import com.ravatronix.mobile.auth.SessionStore
+import com.ravatronix.mobile.auth.SupabaseAuthClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val RavaBurgundy = Color(0xFF8F2946)
 private val RavaBackground = Color(0xFF101014)
 private val RavaSurface = Color(0xFF1B1A20)
 
 class MainActivity : ComponentActivity() {
+    private val sessionStore = SessionStore()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { RavatronixApp() }
+        setContent {
+            RavatronixApp { email, password, onResult ->
+                lifecycleScope.launch {
+                    try {
+                        val session = withContext(Dispatchers.IO) {
+                            SupabaseAuthClient(
+                                projectUrl = BuildConfig.SUPABASE_URL,
+                                anonKey = BuildConfig.SUPABASE_ANON_KEY
+                            ).signIn(email, password)
+                        }
+                        sessionStore.save(session)
+                        onResult("ورود موفق بود. نشست تا زمان اعتبار در حافظه برنامه نگهداری می‌شود.")
+                    } catch (error: Exception) {
+                        onResult(error.message ?: "ورود انجام نشد؛ دوباره تلاش کنید.")
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun RavatronixApp() {
+private fun RavatronixApp(
+    onSignIn: (String, String, (String) -> Unit) -> Unit
+) {
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var deviceUid by rememberSaveable { mutableStateOf("") }
+    var isSigningIn by rememberSaveable { mutableStateOf(false) }
     var message by rememberSaveable {
-        mutableStateOf("برای شروع، تنظیمات ورود را تکمیل کنید.")
+        mutableStateOf("برای شروع، با حساب خود وارد شوید.")
     }
 
     MaterialTheme(
@@ -109,10 +136,10 @@ private fun RavatronixApp() {
                                     shape = RoundedCornerShape(50),
                                     color = Color(0xFFE0A84B)
                                 ) {}
-                                Text("قطع است", color = Color.LightGray)
+                                Text("هنوز به دوربین وصل نشده", color = Color.LightGray)
                             }
                             Text(
-                                text = "پیش‌نمایش دوربین پس از ورود و اتصال نمایش داده می‌شود.",
+                                text = "پس از ورود، اتصال امن به دوربین فعال می‌شود.",
                                 color = Color.Gray,
                                 style = MaterialTheme.typography.bodySmall
                             )
@@ -134,7 +161,8 @@ private fun RavatronixApp() {
                                 onValueChange = { email = it },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("ایمیل") },
-                                singleLine = true
+                                singleLine = true,
+                                enabled = !isSigningIn
                             )
                             OutlinedTextField(
                                 value = password,
@@ -142,23 +170,32 @@ private fun RavatronixApp() {
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("رمز عبور") },
                                 visualTransformation = PasswordVisualTransformation(),
-                                singleLine = true
+                                singleLine = true,
+                                enabled = !isSigningIn
                             )
                             OutlinedTextField(
                                 value = deviceUid,
                                 onValueChange = { deviceUid = it },
                                 modifier = Modifier.fillMaxWidth(),
                                 label = { Text("شناسه دستگاه") },
-                                singleLine = true
+                                singleLine = true,
+                                enabled = !isSigningIn
                             )
                             Button(
                                 onClick = {
-                                    message = "اتصال حساب در مرحله بعد فعال می‌شود."
+                                    isSigningIn = true
+                                    message = "در حال بررسی اطلاعات ورود..."
+                                    onSignIn(email.trim(), password) { result ->
+                                        message = result
+                                        isSigningIn = false
+                                    }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
-                                enabled = email.isNotBlank() && password.isNotBlank()
+                                enabled = email.isNotBlank() &&
+                                    password.isNotBlank() &&
+                                    !isSigningIn
                             ) {
-                                Text("ورود امن")
+                                Text(if (isSigningIn) "در حال ورود..." else "ورود امن")
                             }
                             Text(
                                 text = message,
