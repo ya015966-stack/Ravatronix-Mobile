@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.CompositionLocalProvider
 import com.ravatronix.mobile.auth.AuthSession
 import com.ravatronix.mobile.auth.SessionStore
@@ -76,6 +77,7 @@ private fun RavatronixApp() {
     var frameBitmap by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     val sessionStore = remember { SessionStore() }
     val scope = rememberCoroutineScope()
+    val activity = LocalContext.current as ComponentActivity
 
     DisposableEffect(Unit) {
         onDispose {
@@ -240,7 +242,7 @@ private fun RavatronixApp() {
                                             activeSession.accessToken,
                                             object : CameraGatewayClient.Listener {
                                                 override fun onConnected() {
-                                                    runOnUiThread {
+                                                    activity.runOnUiThread {
                                                         connected = true
                                                         connecting = false
                                                         message = "ارتباط برقرار شد؛ منتظر تصویر هستیم."
