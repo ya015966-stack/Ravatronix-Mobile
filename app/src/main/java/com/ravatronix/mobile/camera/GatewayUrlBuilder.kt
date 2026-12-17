@@ -8,7 +8,7 @@ object GatewayUrlBuilder {
         require(deviceUid.isNotBlank()) { "شناسه دستگاه خالی است." }
         val base = baseUrl.toHttpUrl()
         require(base.isHttps) { "اتصال دوربین فقط از طریق TLS مجاز است." }
-        return base.newBuilder().scheme("wss")
+        return base.newBuilder()
             .addPathSegments("v1/camera/watch")
             .addPathSegment(deviceUid)
             .build()
