@@ -261,6 +261,10 @@ private fun RavatronixApp() {
                                                 }
                                             }
                                             freshSessionResult.onSuccess { activeSession ->
+                                                if (session != signedInSession) {
+                                                    connecting = false
+                                                    return@onSuccess
+                                                }
                                                 if (activeSession != signedInSession) {
                                                     sessionStore.save(activeSession)
                                                     session = activeSession
