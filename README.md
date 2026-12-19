@@ -1,47 +1,64 @@
 # Ravatronix Mobile
 
-Native Android companion app for secure live viewing of the Ravatronix OV3666 camera.
+Native Kotlin Android companion app for secure live viewing of the Ravatronix OV3660 camera.
 
-## Current implementation status
+## Current implementation
 
-- Native Kotlin Android project with Persian right-to-left Compose shell.
-- Supabase email/password sign-in client and refresh-token request support.
-- Session tokens are held in memory only in this MVP; process restart requires signing in again.
-- TLS-only camera viewer client using an authenticated WebSocket upgrade and binary JPEG validation.
-- I420 pixel conversion and a local H.264/MP4 recording pipeline using Android MediaCodec, MediaMuxer and MediaStore.
-- GitHub Actions workflow runs JVM unit tests and assembles a debug APK.
+- Native Persian right-to-left Compose interface.
+- Supabase email/password sign-in, in-memory session storage, and refresh-token support.
+- Before opening the camera WebSocket, the app checks whether the access token expires within 60 seconds and refreshes it when needed.
+- Authenticated TLS WebSocket viewer for the camera gateway, with binary JPEG validation and preview rendering.
+- I420 conversion and local H.264/MP4 recording through Android MediaCodec, MediaMuxer and MediaStore.
+- GitHub Actions workflow for JVM unit tests and debug APK assembly.
 
-The current screen is still a UI foundation. The auth and camera services exist as separate components and are not yet wired into the screen. Physical-device testing of Supabase, Gateway access, camera rendering, codec compatibility and local file playback remains required.
+The current MVP still requires real-device validation of sign-in, refresh-token rotation, gateway authorization, camera rendering, recording playback, app lifecycle interruptions and codec compatibility.
 
 ## Build configuration
 
-The project intentionally contains no Supabase project credentials.
+The project uses the existing Ravatronix Supabase project configuration.
 
-For a local Gradle build, supply these properties through an untracked local Gradle properties file or secure CI secrets:
-
+Gradle properties:
 - `SUPABASE_URL`: HTTPS URL of the Supabase project.
-- `SUPABASE_ANON_KEY`: project publishable/anon key.
+- `SUPABASE_PUBLISHABLE_KEY`: Supabase publishable key (legacy anon keys are also accepted by Supabase).
 
-Do not put user JWTs, refresh tokens, device keys or passwords in source control or build logs.
+CI maps repository secrets to Gradle project properties:
+- `SUPABASE_URL` → `ORG_GRADLE_PROJECT_SUPABASE_URL`
+- `SUPABASE_PUBLISHABLE_KEY` → `ORG_GRADLE_PROJECT_SUPABASE_PUBLISHABLE_KEY`
+
+Never put user JWTs, refresh tokens, device keys or passwords in source control or build logs. A publishable/anon key is intended for client use; service-role credentials must never be embedded in the app.
 
 ## Gateway contract
 
-The app opens the existing viewer endpoint:
+The app opens:
 
 `wss://ravatronix-camera-gateway-production.up.railway.app/v1/camera/watch/{device_uid}`
 
-It sends the Supabase access token in the HTTP `Authorization: Bearer` header. The Gateway remains responsible for validating the JWT and checking that the signed-in user owns the device. Binary messages must be JPEG frames within the Gateway's documented size limit.
-
-OkHttp is given the equivalent HTTPS URL for its WebSocket upgrade; the library performs the TLS WebSocket handshake. No insecure cleartext fallback is enabled.
+It sends the Supabase access token in the HTTP `Authorization: Bearer` header. The Gateway validates the JWT and checks device ownership. Binary messages are JPEG frames within the Gateway's configured size limit.
 
 ## Recording behavior
 
-The Gateway relays JPEG images, not H.264 video. The app must decode each JPEG, convert pixels to YUV420, encode H.264 locally and mux the encoded stream into an MP4 file. Recording is initiated explicitly by the user and written to the phone's Movies/Ravatronix collection on Android 10+, or the app-specific Movies directory on older Android versions. The app does not upload recorded video.
+The Gateway relays JPEG images, not H.264 video. The app decodes each JPEG, converts pixels to YUV420, encodes H.264 locally and muxes the encoded stream into an MP4 file. Recording is user-initiated and saved to the phone through MediaStore. Recorded video is not uploaded to the server.
+
+## Device provisioning status
+
+Firmware currently exposes a USB text protocol (`RAVA_USB:HELLO`, `SET_KEY`, `ACTIVATE`, `RESET`). The Android app does not yet implement USB host serial communication or call the Supabase `register-device` Edge Function. Device pairing is therefore not complete; entering a device UID in the current screen is not equivalent to registering and securely provisioning a device.
+
+The next implementation step is a USB-OTG pairing flow that:
+1. Discovers and requests permission for the connected ESP32-S3 USB CDC/serial interface.
+2. Confirms the device identity using the firmware handshake.
+3. Generates a high-entropy device key on the phone.
+4. Registers the UID and key with the authenticated `register-device` Edge Function.
+5. Sends the key over the USB session using the firmware protocol, without logging or displaying it.
+6. Activates the device only after server registration and device provisioning both succeed; supports safe retry after partial failure.
+
+USB VID/PID and the exact ESP32-S3 USB interface mode must be confirmed against the physical board before filtering or pairing logic is finalized.
 
 ## Validation still required
 
-1. Configure Supabase project properties and test a real account sign-in.
-2. Connect to a reachable Gateway with a user who owns the selected device.
-3. Confirm preview rendering and handling of a second viewer / occupied device.
-4. Record a short clip on the target phone, stop it, and play the resulting MP4.
-5. Test interruption, reconnect, codec errors, app backgrounding and cleanup on Android 15.
+1. Run unit tests and assemble the debug APK on CI.
+2. Test a real Supabase sign-in and an expiring-session refresh.
+3. Connect to a reachable Gateway with an account that owns the selected device.
+4. Confirm preview rendering and behavior when the device or viewer disconnects.
+5. Record a short clip on the target phone, stop it, and play the resulting MP4.
+6. Test interruption, reconnect, codec errors, app backgrounding and cleanup on Android 15.
+7. Test USB pairing on the actual ESP32-S3 board before enabling device registration in the UI.
