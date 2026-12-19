@@ -51,7 +51,7 @@ The next implementation step is a USB-OTG pairing flow that:
 5. Sends the key over the USB session using the firmware protocol, without logging or displaying it.
 6. Activates the device only after server registration and device provisioning both succeed; supports safe retry after partial failure.
 
-The current firmware branch's default SDK configuration selects the ESP-IDF UART console on UART0 (115200 baud), while the provisioning component reads commands from stdin and writes replies to stdout. This means the current protocol is carried by the configured console transport; an Android USB-OTG implementation must match the board's actual USB-to-UART bridge/interface. It must not assume native USB CDC is active. USB VID/PID and the exact ESP32-S3 board wiring must be confirmed against the physical board before filtering or pairing logic is finalized.
+The provisioning component reads commands from stdin and writes replies to stdout, so its transport is whichever ESP-IDF console backend is selected in the firmware build. The separate serial-test profile explicitly selects UART0 at 115200 baud, but the main firmware defaults file does not pin the console backend. An Android USB-OTG implementation must therefore match the actual generated firmware configuration and board wiring; it must not assume native USB CDC or a USB-to-UART bridge without checking. USB VID/PID and the exact ESP32-S3 board connection must be confirmed before filtering or pairing logic is finalized.
 
 ## Validation still required
 
