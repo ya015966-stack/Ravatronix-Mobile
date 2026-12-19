@@ -22,4 +22,26 @@ class SessionFreshnessPolicyTest {
         val session = AuthSession("access", "refresh", expiresAtEpochSeconds = 99L)
         assertTrue(SessionFreshnessPolicy.shouldRefresh(session, nowEpochSeconds = 100L))
     }
+
+    @Test
+    fun honorsCustomSafetyWindow() {
+        val session = AuthSession("access", "refresh", expiresAtEpochSeconds = 125L)
+        assertTrue(
+            SessionFreshnessPolicy.shouldRefresh(
+                session,
+                nowEpochSeconds = 100L,
+                leewaySeconds = 30L
+            )
+        )
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rejectsNegativeSafetyWindow() {
+        val session = AuthSession("access", "refresh", expiresAtEpochSeconds = 150L)
+        SessionFreshnessPolicy.shouldRefresh(
+            session,
+            nowEpochSeconds = 100L,
+            leewaySeconds = -1L
+        )
+    }
 }
