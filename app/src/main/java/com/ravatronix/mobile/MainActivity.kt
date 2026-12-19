@@ -236,66 +236,94 @@ private fun RavatronixApp() {
                             )
                             Button(
                                 onClick = {
-                                    val activeSession = session
-                                    if (activeSession == null) {
+                                    val signedInSession = session
+                                    if (signedInSession == null) {
                                         message = "ابتدا وارد حساب شوید."
                                     } else {
                                         connecting = true
-                                        message = "در حال برقراری ارتباط امن..."
-                                        val gateway = CameraGatewayClient(BuildConfig.GATEWAY_BASE_URL)
-                                        socket = gateway.connect(
-                                            deviceUid.trim(),
-                                            activeSession.accessToken,
-                                            object : CameraGatewayClient.Listener {
-                                                override fun onConnected() {
-                                                    activity.runOnUiThread {
-                                                        connected = true
-                                                        connecting = false
-                                                        message = "ارتباط برقرار شد؛ منتظر تصویر هستیم."
-                                                    }
-                                                }
-
-                                                override fun onJpegFrame(frame: ByteArray) {
-                                                    val bitmap = BitmapFactory.decodeByteArray(frame, 0, frame.size)
-                                                    if (bitmap != null) {
-                                                        val activeRecorder = recorderRef.get()
-                                                        if (activeRecorder != null) {
-                                                            runCatching { activeRecorder.writeFrame(bitmap, System.nanoTime()) }
-                                                                .onFailure { error ->
-                                                                    if (recorderRef.compareAndSet(activeRecorder, null)) {
-                                                                        scope.launch(Dispatchers.IO) { runCatching { activeRecorder.stop() } }
-                                                                        activity.runOnUiThread {
-                                                                            isRecording = false
-                                                                            message = "ضبط متوقف شد: ${error.message ?: "خطای رمزگذاری"}"
-                                                                        }
-                                                                    }
-                                                                }
-                                                        }
-                                                        activity.runOnUiThread { frameBitmap = bitmap }
-                                                    }
-                                                }
-
-                                                override fun onClosed() {
-                                                    recorderRef.getAndSet(null)?.let { active -> scope.launch(Dispatchers.IO) { runCatching { active.stop() } } }
-                                                    activity.runOnUiThread {
-                                                        isRecording = false
-                                                        connected = false
-                                                        connecting = false
-                                                        message = "ارتباط دوربین بسته شد."
-                                                    }
-                                                }
-
-                                                override fun onFailure(messageText: String) {
-                                                    recorderRef.getAndSet(null)?.let { active -> scope.launch(Dispatchers.IO) { runCatching { active.stop() } } }
-                                                    activity.runOnUiThread {
-                                                        isRecording = false
-                                                        connected = false
-                                                        connecting = false
-                                                        message = messageText
+                                        message = "در حال بررسی اعتبار نشست و برقراری ارتباط امن..."
+                                        scope.launch {
+                                            val freshSessionResult = runCatching {
+                                                withContext(Dispatchers.IO) {
+                                                    val now = System.currentTimeMillis() / 1000L
+                                                    if (com.ravatronix.mobile.auth.SessionFreshnessPolicy.shouldRefresh(
+                                                            signedInSession,
+                                                            nowEpochSeconds = now
+                                                        )
+                                                    ) {
+                                                        SupabaseAuthClient(
+                                                            BuildConfig.SUPABASE_URL,
+                                                            BuildConfig.SUPABASE_ANON_KEY
+                                                        ).refresh(signedInSession.refreshToken)
+                                                    } else {
+                                                        signedInSession
                                                     }
                                                 }
                                             }
-                                        )
+                                            freshSessionResult.onSuccess { activeSession ->
+                                                if (activeSession != signedInSession) {
+                                                    sessionStore.save(activeSession)
+                                                    session = activeSession
+                                                }
+                                                val gateway = CameraGatewayClient(BuildConfig.GATEWAY_BASE_URL)
+                                                socket = gateway.connect(
+                                                    deviceUid.trim(),
+                                                    activeSession.accessToken,
+                                                    object : CameraGatewayClient.Listener {
+                                                        override fun onConnected() {
+                                                            activity.runOnUiThread {
+                                                                connected = true
+                                                                connecting = false
+                                                                message = "ارتباط برقرار شد؛ منتظر تصویر هستیم."
+                                                            }
+                                                        }
+
+                                                        override fun onJpegFrame(frame: ByteArray) {
+                                                            val bitmap = BitmapFactory.decodeByteArray(frame, 0, frame.size)
+                                                            if (bitmap != null) {
+                                                                val activeRecorder = recorderRef.get()
+                                                                if (activeRecorder != null) {
+                                                                    runCatching { activeRecorder.writeFrame(bitmap, System.nanoTime()) }
+                                                                        .onFailure { error ->
+                                                                            if (recorderRef.compareAndSet(activeRecorder, null)) {
+                                                                                scope.launch(Dispatchers.IO) { runCatching { activeRecorder.stop() } }
+                                                                                activity.runOnUiThread {
+                                                                                    isRecording = false
+                                                                                    message = "ضبط متوقف شد: ${error.message ?: "خطای رمزگذاری"}"
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                }
+                                                                activity.runOnUiThread { frameBitmap = bitmap }
+                                                            }
+                                                        }
+
+                                                        override fun onClosed() {
+                                                            recorderRef.getAndSet(null)?.let { active -> scope.launch(Dispatchers.IO) { runCatching { active.stop() } } }
+                                                            activity.runOnUiThread {
+                                                                isRecording = false
+                                                                connected = false
+                                                                connecting = false
+                                                                message = "ارتباط دوربین بسته شد."
+                                                            }
+                                                        }
+
+                                                        override fun onFailure(messageText: String) {
+                                                            recorderRef.getAndSet(null)?.let { active -> scope.launch(Dispatchers.IO) { runCatching { active.stop() } } }
+                                                            activity.runOnUiThread {
+                                                                isRecording = false
+                                                                connected = false
+                                                                connecting = false
+                                                                message = messageText
+                                                            }
+                                                        }
+                                                    }
+                                                )
+                                            }.onFailure { error ->
+                                                connecting = false
+                                                message = error.message ?: "تمدید نشست انجام نشد؛ اتصال دوربین برقرار نشد."
+                                            }
+                                        }
                                     }
                                 },
                                 modifier = Modifier.fillMaxWidth(),
